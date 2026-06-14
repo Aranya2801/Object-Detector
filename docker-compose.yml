@@ -1,0 +1,311 @@
+version: "3.9"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Object Detector — Docker Compose Production Stack
+# Services: API · Frontend · PostgreSQL · Redis · Qdrant · MinIO
+#           MLflow · Prometheus · Grafana · Celery Worker · Nginx
+# ═══════════════════════════════════════════════════════════════════════════════
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+x-healthcheck: &hc
+  interval: 30s
+  timeout: 10s
+  retries: 5
+  start_period: 45s
+
+networks:
+  od-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.21.0.0/16
+
+volumes:
+  postgres-data:
+  redis-data:
+  qdrant-data:
+  minio-data:
+  mlflow-data:
+  grafana-data:
+  prometheus-data:
+  model-cache:
+  frame-storage:
+
+services:
+  # ── Nginx ──────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: od-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deployment/docker/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging
+
+  # ── API (FastAPI) ──────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ./backend
+      dockerfile: ../deployment/docker/Dockerfile.api
+    container_name: od-api
+    ports:
+      - "8000:8000"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:-object-detector-secret-key-change-in-production}
+      POSTGRES_URL: postgresql+asyncpg://detector:${DB_PASSWORD:-detector123}@postgres:5432/objectdetector
+      REDIS_URL: redis://redis:6379/0
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      VECTOR_DB: qdrant
+      STORAGE_BACKEND: minio
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      DEVICE: ${DEVICE:-cpu}
+      MODEL_PRECISION: ${MODEL_PRECISION:-fp32}
+      ENABLED_MODELS: ${ENABLED_MODELS:-yolov12n,yolov11n}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      ENVIRONMENT: production
+    volumes:
+      - model-cache:/app/models/weights
+      - frame-storage:/app/data/frames
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    networks:
+      - od-net
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+        reservations:
+          memory: 2G
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+    logging: *logging
+
+  # ── API (GPU variant) ─────────────────────────────────────────────────────
+  api-gpu:
+    build:
+      context: ./backend
+      dockerfile: ../deployment/docker/Dockerfile.api.gpu
+    container_name: od-api-gpu
+    profiles: ["gpu"]
+    ports:
+      - "8001:8000"
+    environment:
+      DEVICE: cuda
+      MODEL_PRECISION: fp16
+      ENABLED_MODELS: yolov12n,yolov12s,yolov11n,rtdetr_l
+    volumes:
+      - model-cache:/app/models/weights
+      - frame-storage:/app/data/frames
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - od-net
+    restart: unless-stopped
+
+  # ── Frontend (Next.js) ────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../deployment/docker/Dockerfile.frontend
+    container_name: od-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+      NEXT_PUBLIC_WS_URL: ws://localhost:8000
+      NODE_ENV: production
+    depends_on:
+      - api
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: od-postgres
+    environment:
+      POSTGRES_DB: objectdetector
+      POSTGRES_USER: detector
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-detector123}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - od-net
+    restart: unless-stopped
+    healthcheck:
+      <<: *hc
+      test: ["CMD-SHELL", "pg_isready -U detector -d objectdetector"]
+    logging: *logging
+
+  # ── Redis ─────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    container_name: od-redis
+    command: redis-server --maxmemory 1gb --maxmemory-policy allkeys-lru --appendonly yes
+    volumes:
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - od-net
+    restart: unless-stopped
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "redis-cli", "ping"]
+    logging: *logging
+
+  # ── Qdrant (Vector DB) ────────────────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:v1.9.1
+    container_name: od-qdrant
+    volumes:
+      - qdrant-data:/qdrant/storage
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging
+
+  # ── MinIO (Object Storage) ────────────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: od-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    networks:
+      - od-net
+    restart: unless-stopped
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+    logging: *logging
+
+  # ── MLflow ────────────────────────────────────────────────────────────────
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.12.2
+    container_name: od-mlflow
+    command: >
+      mlflow server
+      --host 0.0.0.0 --port 5000
+      --backend-store-uri postgresql://detector:${DB_PASSWORD:-detector123}@postgres:5432/mlflow
+      --default-artifact-root /mlflow/artifacts
+    volumes:
+      - mlflow-data:/mlflow/artifacts
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging
+
+  # ── Celery Worker (background tasks) ─────────────────────────────────────
+  worker:
+    build:
+      context: ./backend
+      dockerfile: ../deployment/docker/Dockerfile.api
+    container_name: od-worker
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      SECRET_KEY: ${SECRET_KEY:-object-detector-secret-key-change-in-production}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      POSTGRES_URL: postgresql+asyncpg://detector:${DB_PASSWORD:-detector123}@postgres:5432/objectdetector
+    volumes:
+      - model-cache:/app/models/weights
+      - frame-storage:/app/data/frames
+    depends_on:
+      - redis
+      - postgres
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging
+
+  # ── Prometheus ────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: od-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging
+
+  # ── Grafana ───────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: od-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-detector}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_INSTALL_PLUGINS: grafana-piechart-panel,grafana-worldmap-panel
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/monitoring/grafana:/etc/grafana/provisioning:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - od-net
+    restart: unless-stopped
+    logging: *logging

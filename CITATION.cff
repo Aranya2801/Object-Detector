@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use Object Detector in your research, please cite:"
+type: software
+title: "Object Detector: Next-Generation AI Vision Platform"
+version: 2.0.0
+date-released: 2024-06-01
+url: "https://github.com/your-username/object-detector"
+license: Apache-2.0
+authors:
+  - family-names: "Your"
+    given-names: "Name"
+    affiliation: "Your Organization"
+keywords:
+  - object-detection
+  - computer-vision
+  - yolo
+  - real-time
+  - surveillance
+  - tracking
+  - vector-database
+abstract: >
+  Object Detector is a production-grade AI vision platform supporting YOLOv12/11/10,
+  YOLO-NAS, and RT-DETR with real-time multi-camera streaming, DeepSORT/ByteTrack
+  tracking, Grounding DINO open vocabulary detection, natural language frame search
+  via Qdrant, and GPT-4o powered AI analyst.

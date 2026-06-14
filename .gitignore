@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+venv/ .venv/ env/
+*.egg-info/
+.env
+
+# Models & Data
+models/weights/*.pt
+models/weights/*.pth
+models/weights/*.onnx
+models/weights/*.engine
+data/frames/
+data/raw/
+*.pkl
+
+# Node
+frontend/node_modules/
+frontend/.next/
+
+# Flutter
+mobile/build/
+mobile/.dart_tool/
+
+# Terraform
+infrastructure/terraform/**/.terraform/
+infrastructure/terraform/**/terraform.tfstate
+*.tfvars
+
+# IDE
+.idea/ .vscode/
+*.swp .DS_Store
+
+# Logs
+*.log logs/
+
+# Docker
+deployment/docker/certs/
+
+# Reports
+reports/*.html reports/*.json
