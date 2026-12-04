@@ -1,43 +1,22 @@
-# Python
 __pycache__/
 *.py[cod]
-*.so
-.Python
-venv/ .venv/ env/
-*.egg-info/
-.env
+.pytest_cache/
+venv/
+.venv/
 
-# Models & Data
-models/weights/*.pt
-models/weights/*.pth
-models/weights/*.onnx
-models/weights/*.engine
-data/frames/
-data/raw/
-*.pkl
+# weights get downloaded by ultralytics on first run
+*.pt
+*.onnx
 
-# Node
-frontend/node_modules/
-frontend/.next/
+# dataset lives outside git, see README
+data/
+VOCdevkit/
+*.zip
 
-# Flutter
-mobile/build/
-mobile/.dart_tool/
+# cached predictions are big and easy to regenerate
+results/preds/
+runs/
 
-# Terraform
-infrastructure/terraform/**/.terraform/
-infrastructure/terraform/**/terraform.tfstate
-*.tfvars
-
-# IDE
-.idea/ .vscode/
-*.swp .DS_Store
-
-# Logs
-*.log logs/
-
-# Docker
-deployment/docker/certs/
-
-# Reports
-reports/*.html reports/*.json
+.vscode/
+.idea/
+.DS_Store
