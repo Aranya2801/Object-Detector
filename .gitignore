@@ -9,7 +9,7 @@ venv/
 *.onnx
 
 # dataset lives outside git, see README
-data/
+/data
 VOCdevkit/
 *.zip
 

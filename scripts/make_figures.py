@@ -74,7 +74,9 @@ def fig_restoration(d, corrs, sevs, model="yolo11n"):
     plt.close(fig)
 
 
-def fig_examples(model="yolo11n", image_id=None):
+def fig_examples(model="yolo11n", image_id="001026"):
+    # hand-picked image: a scene with a few objects where the effect is visible.
+    # it is an illustration, the numbers in the tables are what count
     from objdet.corruptions import corrupt
     from objdet.detector import Detector
     from objdet.restore import restore
@@ -99,7 +101,7 @@ def fig_examples(model="yolo11n", image_id=None):
             axes[i, j].set_title(f"{NICE[c]} (sev 4), {title}: {len(dd)} boxes", fontsize=9)
             axes[i, j].axis("off")
     fig.tight_layout()
-    fig.savefig(FIG / "examples.png", dpi=110)
+    fig.savefig(FIG / "examples.jpg", dpi=90, pil_kwargs={"quality": 88})
     plt.close(fig)
 
 
