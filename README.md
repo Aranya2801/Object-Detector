@@ -1,503 +1,191 @@
-<div align="center">
+# Object-Detector
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=2,12,20&height=220&section=header&text=🎯%20Object%20Detector&fontSize=72&fontColor=fff&animation=twinkling&fontAlignY=36&desc=Next-Generation%20AI%20Vision%20Platform&descAlignY=56&descAlign=50" width="100%"/>
+How much do small real-time detectors (YOLOv8n, YOLO11n, YOLO11s) lose when the camera image gets bad, and can cheap classical image restoration in front of the detector win any of it back?
 
-<p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/YOLOv12-Ready-00D4FF?style=for-the-badge&logo=opencv&logoColor=white"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/RT--DETR-Enabled-7C3AED?style=for-the-badge&logo=pytorch&logoColor=white"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/SAM%202-Integrated-059669?style=for-the-badge&logo=meta&logoColor=white"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/GPT--4o-Analyst-FF6B35?style=for-the-badge&logo=openai&logoColor=white"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/License-Apache%202.0-blue?style=for-the-badge"/></a>
-</p>
+I wanted a straight answer to this for outdoor/CCTV-style feeds, where noise, low light, haze, motion blur and heavy JPEG compression are normal, and where you can't retrain a model for every camera. So this repo has:
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white"/>
-  <img src="https://img.shields.io/badge/FastAPI-0.110+-009688?style=flat-square&logo=fastapi"/>
-  <img src="https://img.shields.io/badge/Next.js-14+-000000?style=flat-square&logo=nextdotjs"/>
-  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker"/>
-  <img src="https://img.shields.io/badge/Kubernetes-Scalable-326CE5?style=flat-square&logo=kubernetes"/>
-  <img src="https://img.shields.io/badge/CUDA-12.1+-76B900?style=flat-square&logo=nvidia"/>
-  <img src="https://img.shields.io/github/stars/your-username/object-detector?style=flat-square&color=FFD700"/>
-  <img src="https://img.shields.io/github/forks/your-username/object-detector?style=flat-square&color=4A90D9"/>
-</p>
+- 5 corruptions at 5 severity levels (`objdet/corruptions.py`)
+- a gated restoration step: cheap no-reference estimators decide whether to denoise or dehaze, and do nothing otherwise (`objdet/restore.py`)
+- my own VOC-protocol mAP evaluation, with tests (`objdet/metrics.py`)
+- the benchmark, calibration and plotting scripts, plus the raw results (`scripts/`, `results/`)
+- `detect.py`, a normal detection demo for images, videos, webcams and RTSP streams, with ByteTrack tracking, line counting and an optional `--restore` flag
 
-<h3>
-  <em>"See Everything. Understand Everything. In Real Time."</em>
-</h3>
+All the numbers below come from `results/benchmark.csv`, produced by the scripts in this repo on CPU.
 
-<p align="center">
-  Tesla Vision · Google Lens · Amazon Go · NVIDIA Metropolis — inspired AI vision platform.<br/>
-  Production-grade object detection, tracking, analytics, and natural language search in one system.
-</p>
+## Setup of the experiment
 
-<p align="center">
-  <a href="#-quick-start">Quick Start</a> •
-  <a href="#-features">Features</a> •
-  <a href="#-architecture">Architecture</a> •
-  <a href="#-api-docs">API</a> •
-  <a href="#-datasets">Datasets</a> •
-  <a href="#-deployment">Deployment</a> •
-  <a href="#-research">Research</a>
-</p>
+- Models: COCO-pretrained `yolov8n`, `yolo11n`, `yolo11s` from Ultralytics, 640 px input, conf 0.001, NMS IoU 0.7.
+- Data: 500 images from PASCAL VOC 2007 test (fixed random subset, `seed=0`). The models never saw VOC during training, so this is a held-out set. The 20 VOC classes are mapped from their COCO names (couch -> sofa, tv -> tvmonitor, ...). Every other COCO class is dropped.
+- Metric: mAP@[.5:.95] (COCO-style IoU range) and mAP@.5, computed with the VOC rules (difficult objects ignored, all-point interpolation).
+- Corruptions: Gaussian noise, motion blur and JPEG follow the ImageNet-C idea [1]. Low light is simulated physically (lower exposure, Poisson shot noise + read noise, camera gamma). Haze uses the atmospheric scattering model with transmission dropping towards the top of the frame. Severities 1, 3 and 5 were run. Each image gets its own fixed random seed, so the corrupted set is the same every run.
+- Restoration thresholds and denoising strength were tuned on 200 and 80 other VOC07 test images that are not in the 500-image evaluation subset (`scripts/calibrate_gates.py`, `scripts/sweep_denoise.py`).
 
-</div>
+## Results
 
----
+![mAP vs severity](results/figures/degradation.png)
 
-## 📊 Platform Statistics
+mAP@[.5:.95], mean over severities 1/3/5. rPC is the mean corrupted mAP divided by clean mAP, the "relative performance under corruption" from [2].
 
-<div align="center">
+| model | clean | Gaussian noise | Motion blur | JPEG | Low light | Haze | mean corrupted | rPC |
+|---|---|---|---|---|---|---|---|---|
+| yolov8n | 0.628 | 0.420 | 0.283 | 0.275 | 0.274 | 0.577 | 0.366 | 0.58 |
+| yolo11n | 0.658 | 0.449 | 0.323 | 0.299 | 0.294 | 0.604 | 0.394 | 0.60 |
+| yolo11s | 0.700 | 0.567 | 0.386 | 0.346 | 0.371 | 0.688 | 0.472 | 0.67 |
 
-| Metric | Value |
-|--------|-------|
-| 🎯 Detection Models | **5 SOTA (YOLOv12, v11, v10, YOLO-NAS, RT-DETR)** |
-| 🔍 Multimodal AI | **CLIP · Florence-2 · Grounding DINO · SAM 2** |
-| 📡 Camera Sources | **Webcam · RTSP · IP · Drone · CCTV** |
-| 🤖 AI Analyst | **GPT-4o · Gemini Pro · Claude 3.5** |
-| 🗄️ Databases | **PostgreSQL · Redis · Qdrant (vector)** |
-| ⚡ Inference Speed | **< 8ms per frame (RTX 4090, YOLOv12n)** |
-| 📱 Platforms | **Web · Mobile (Flutter) · Edge (Jetson)** |
-| 🌐 API Endpoints | **32 production endpoints + WebSocket streams** |
+What I took from this:
 
-</div>
+1. The nano models keep only about 60% of their clean accuracy once the image is degraded. YOLO11n beats YOLOv8n everywhere, by about the same margin it has on clean images. Its relative drop is the same (rPC 0.60 vs 0.58).
+2. The bigger model also drops less in relative terms. YOLO11s keeps 67% of clean mAP, and at noise severity 5 it scores 0.420 against 0.238 for YOLO11n. If a camera is noisy, moving up one model size gives you much more than any preprocessing I tried.
+3. Motion blur, JPEG and low light are the worst. At severity 5 all three models are close to zero on JPEG (0.072 to 0.083) and low light (0.007 to 0.036).
+4. Haze barely matters for YOLO11s (0.700 -> 0.677 at severity 5) but costs the nano models 10 points.
 
----
+### Does restoration help? (yolo11n)
 
-## ✨ Features
+![restoration gain](results/figures/restoration_gain.png)
 
-<table>
-<tr>
-<td width="50%">
+| condition | raw | restored | change | restore ms/img | fired |
+|---|---|---|---|---|---|
+| clean | 0.658 | 0.652 | -0.6 | 103 | denoise 28%, dehaze 16% |
+| Gaussian noise 1 | 0.613 | 0.611 | -0.3 | 321 | denoise 100%, dehaze 12% |
+| Gaussian noise 3 | 0.497 | 0.491 | -0.6 | 321 | denoise 100%, dehaze 5% |
+| Gaussian noise 5 | 0.238 | 0.279 | +4.1 | 319 | denoise 100% |
+| Motion blur 1 | 0.603 | 0.602 | -0.1 | 64 | dehaze 26%, denoise 16% |
+| Motion blur 3 | 0.273 | 0.266 | -0.7 | 65 | dehaze 34%, denoise 15% |
+| Motion blur 5 | 0.093 | 0.091 | -0.3 | 67 | dehaze 41%, denoise 15% |
+| JPEG 1 | 0.508 | 0.499 | -0.9 | 64 | dehaze 18%, denoise 16% |
+| JPEG 3 | 0.315 | 0.306 | -0.8 | 63 | dehaze 19%, denoise 16% |
+| JPEG 5 | 0.076 | 0.072 | -0.4 | 64 | dehaze 20%, denoise 16% |
+| Low light 1 | 0.580 | 0.575 | -0.5 | 279 | denoise 85%, dehaze 3% |
+| Low light 3 | 0.295 | 0.292 | -0.3 | 322 | denoise 100% |
+| Low light 5 | 0.007 | 0.008 | +0.1 | 305 | denoise 100% |
+| Haze 1 | 0.641 | 0.647 | +0.6 | 85 | dehaze 89%, denoise 17% |
+| Haze 3 | 0.619 | 0.648 | +2.9 | 84 | dehaze 100%, denoise 14% |
+| Haze 5 | 0.551 | 0.639 | +8.8 | 70 | dehaze 100%, denoise 11% |
 
-### 🎯 Core Detection
-- **Multi-Model Inference** — YOLOv12, YOLOv11, YOLOv10, YOLO-NAS, RT-DETR with live model switching
-- **Multi-Object Tracking** — DeepSORT + ByteTrack with persistent global IDs
-- **Multi-Camera** — Webcam, RTSP streams, IP cameras, drone footage, CCTV
-- **Smart Counting** — People, vehicles, animals, custom classes with real-time statistics
-- **Zone Monitoring** — Draw danger zones, restricted areas, entry/exit lines with polygon editor
+Mostly, no. Dark-channel dehazing is the one clear win: +8.8 points at haze 5, which brings YOLO11n back to within 2 points of its clean score. Non-local means helps only for very heavy noise (+4.1 at severity 5). Everywhere else the change is under one point, usually slightly negative, and it costs 60 to 320 ms per image on CPU, while YOLO11n itself takes about 80 ms.
 
-</td>
-<td width="50%">
+The gates also fire on clean images: 28% get denoised (about half of them only because they are darker than the low-light threshold) and 16% get dehazed. The cost of that is small, -0.6 mAP.
 
-### 🧠 Intelligence Layer
-- **Open Vocabulary Detection** — CLIP + Grounding DINO: detect any object by text prompt
-- **Zero-Shot Detection** — Find objects never seen in training
-- **Segment Anything (SAM 2)** — Precise instance segmentation on any object
-- **Scene Understanding** — Florence-2 generates real-time captions and scene descriptions
-- **Natural Language Search** — "Find all frames with red cars" via Qdrant vector search
+### Two things that made it worse
 
-</td>
-</tr>
-<tr>
-<td width="50%">
+| corruption | severity | raw | default restore | variant | variant mAP |
+|---|---|---|---|---|---|
+| Low light | 1 | 0.580 | 0.575 | gamma lift + denoise | 0.507 |
+| Low light | 3 | 0.295 | 0.292 | gamma lift + denoise | 0.117 |
+| Low light | 5 | 0.007 | 0.008 | gamma lift + denoise | 0.002 |
+| Motion blur | 1 | 0.603 | 0.602 | unsharp mask | 0.589 |
+| Motion blur | 3 | 0.273 | 0.266 | unsharp mask | 0.256 |
+| Motion blur | 5 | 0.093 | 0.091 | unsharp mask | 0.086 |
 
-### 🚨 Event Intelligence
-- **Intrusion Detection** — Zone breach with configurable dwell-time threshold
-- **Loitering Detection** — Person stationary > N seconds triggers alert
-- **Crowd Formation** — Density heatmap + threshold-based crowd alert
-- **Abandoned Objects** — Detect unattended bags/items with temporal analysis
-- **Unusual Motion** — Optical flow anomaly detection
+Brightening dark images was my first idea and it is the worst one. At low light severity 3 it drops mAP from 0.295 to 0.117. The brightened image looks better to me but it amplifies the shot noise, and the detector handles a dark, less noisy image better than a bright, very noisy one. Sharpening blurred images does the same thing on a smaller scale. Both are kept as switches (`Gates(lift_dark=True)`, `Gates(sharpen_blur=True)`) so the numbers can be reproduced.
 
-</td>
-<td width="50%">
+The denoising strength mattered more than I expected. My first version used a strength that looked right to the eye, and on low-light images it did worse than no denoising at all. The calibration sweep (`results/denoise_sweep.json`) found that weaker filtering than what looks best to a person is better for the detector.
 
-### 📊 Analytics & Reporting
-- **Real-Time Dashboard** — Glassmorphism UI with live charts, heatmaps, KPIs
-- **AI Analyst** — GPT-4o/Gemini answers: *"What happened in camera 3 at 2pm?"*
-- **Automated Reports** — PDF/CSV exports, scheduled email delivery
-- **OCR / LPR** — License plate reading, document OCR via PaddleOCR + EasyOCR
-- **Face Module** — Blur/pixelate faces for privacy compliance (GDPR)
+![examples](results/figures/examples.jpg)
 
-</td>
-</tr>
-<tr>
-<td width="50%">
+(Hand-picked image, only to show what the corruptions look like. Top: corrupted, bottom: after restoration. conf 0.3.)
 
-### ⚙️ Production Engineering
-- **FastAPI Backend** — Async, WebSocket streams, JWT + OAuth2, RBAC
-- **Next.js 14 Frontend** — App Router, Framer Motion animations, ShadCN UI
-- **Kafka + Celery** — High-throughput frame processing pipeline
-- **MLflow + DVC** — Experiment tracking, model versioning, evaluation
-- **Prometheus + Grafana** — Real-time monitoring and alerting
+## How the restoration works
 
-</td>
-<td width="50%">
+`restore()` in `objdet/restore.py`:
 
-### 🌐 Deployment
-- **Docker Compose** — One-command local deployment
-- **Kubernetes** — HPA autoscaling, GPU node support, health checks
-- **Edge AI** — NVIDIA Jetson, Raspberry Pi, Coral Edge TPU guides
-- **ONNX Runtime** — Optimized CPU/GPU inference, TensorRT support
-- **CI/CD** — GitHub Actions: lint → test → build → Trivy scan → deploy
+1. Mean luminance below 0.31 -> treat it as a low-light frame and run non-local means [5] with h = 0.5 x estimated noise. No brightening.
+2. Otherwise, median of the dark channel above 0.25 -> dehaze with the dark channel prior [3], with a guided filter [4] to refine the transmission map.
+3. Noise estimate above 5.45 -> non-local means with h = 0.7 x estimated noise.
 
-</td>
-</tr>
-</table>
+The noise estimate is Immerkaer's fast method [6], but averaged only over the flattest 50% of pixels. The original version reads texture as noise: on clean VOC images its 90th percentile (9.2) was higher than the median for the lightest noise level (8.6), and in an early test the gate fired on about a third of clean images. With the edge mask those two numbers become 5.2 and 7.4, and the noise gate separates clean from noisy calibration images with 0.987 balanced accuracy (`results/gate_calibration.json`).
 
----
+## Running it
 
-## 🏛️ Architecture
+Python 3.10+. On Windows (PowerShell):
 
-```mermaid
-graph TB
-    subgraph "Inputs"
-        W[Webcam] & R[RTSP/IP Cam] & D[Drone] & UP[File Upload]
-    end
-
-    subgraph "API Gateway"
-        NGINX[Nginx] --> AUTH[JWT Auth]
-        AUTH --> WS[WebSocket Hub]
-        AUTH --> REST[REST API]
-    end
-
-    subgraph "Detection Engine"
-        YOLO[YOLOv12/11/10] & RTDETR[RT-DETR] & NAS[YOLO-NAS]
-        ENS[Model Router]
-        YOLO & RTDETR & NAS --> ENS
-    end
-
-    subgraph "Intelligence"
-        TRACK[DeepSORT + ByteTrack]
-        ZONE[Zone Monitor]
-        OCR[PaddleOCR / EasyOCR]
-        CLIP_M[CLIP + Grounding DINO]
-        SAM[SAM 2 Segmentation]
-        SCENE[Florence-2 Captions]
-        LLM[GPT-4o / Gemini Analyst]
-    end
-
-    subgraph "Storage"
-        PG[(PostgreSQL)]
-        RD[(Redis)]
-        QD[(Qdrant Vectors)]
-        S3[(MinIO / S3)]
-    end
-
-    subgraph "Frontend"
-        DASH[Dashboard]
-        LIVE[Live Detection]
-        ANAL[Analytics]
-        ASSIST[AI Assistant]
-    end
-
-    W & R & D & UP --> NGINX
-    REST --> ENS
-    ENS --> TRACK --> ZONE --> PG
-    ENS --> OCR --> QD
-    ENS --> CLIP_M --> QD
-    ENS --> SCENE --> LLM
-    WS --> LIVE
-    PG --> DASH & ANAL
-    LLM --> ASSIST
-```
-
----
-
-## 🚀 Quick Start
-
-### Option 1: Docker (Recommended — 2 minutes)
-
-```bash
-# Clone
-git clone https://github.com/your-username/object-detector.git
-cd object-detector
-
-# Configure
-cp .env.example .env
-# Edit .env — add your OpenAI/Gemini key (optional for basic detection)
-
-# Launch everything
-docker compose up -d
-
-# Verify
-curl http://localhost:8000/health
-
-# Open
-open http://localhost:3000          # Dashboard
-open http://localhost:8000/docs     # API Swagger
-open http://localhost:3001          # Grafana (admin/detector)
-```
-
-### Option 2: Local Development
-
-```bash
-# Backend
-cd backend
-python -m venv venv && source venv/bin/activate
+```powershell
+git clone https://github.com/Aranya2801/Object-Detector.git
+cd Object-Detector
+python -m venv venv
+.\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python -m app.main
-
-# Frontend (new terminal)
-cd frontend
-npm install && npm run dev
-
-# Worker (new terminal)
-cd backend
-celery -A app.worker.celery_app worker --loglevel=info
+python -m pytest -q
 ```
 
-### Option 3: Quick Detection (Python SDK)
+On Linux/macOS, use `source venv/bin/activate` instead. Weights (`yolo11n.pt` etc.) download automatically on first use.
 
-```python
-from object_detector import DetectorClient
-
-client = DetectorClient("http://localhost:8000", api_key="your-key")
-
-# Detect from image
-result = client.detect(
-    image="path/to/image.jpg",
-    model="yolov12",
-    confidence=0.5,
-    classes=["person", "car", "truck"]
-)
-
-for obj in result.detections:
-    print(f"{obj.class_name}: {obj.confidence:.2%} @ {obj.bbox}")
-
-# Natural language search
-frames = client.search("Find all frames with abandoned bags")
-
-# Ask AI analyst
-answer = client.ask("How many people passed camera 1 between 9am and 11am?")
-```
-
----
-
-## 🎥 Camera Configuration
-
-```yaml
-# cameras.yaml
-cameras:
-  - id: cam_01
-    name: "Main Entrance"
-    source: "rtsp://admin:pass@192.168.1.100:554/stream1"
-    fps_limit: 15
-    model: yolov12
-    zones:
-      - name: "Restricted Zone"
-        type: danger
-        polygon: [[100,100],[300,100],[300,300],[100,300]]
-        alert_on_enter: true
-
-  - id: cam_02
-    name: "Parking Lot"
-    source: 0  # webcam
-    model: yolov12
-    counting:
-      classes: [car, truck, motorcycle]
-      line: [[0, 400], [1280, 400]]
-
-  - id: cam_drone
-    name: "Aerial View"
-    source: "rtsp://192.168.1.200:8554/drone"
-    model: yolo_nas_l
-    tracking: bytetrack
-```
-
----
-
-## 🔌 API Documentation
-
-### Base URL: `http://localhost:8000/api/v1`
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/detect/image` | POST | Single image detection |
-| `/detect/video` | POST | Video file analysis |
-| `/detect/stream` | WS | Real-time WebSocket stream |
-| `/detect/open-vocab` | POST | Text-prompted open vocabulary |
-| `/track/{camera_id}` | WS | Live tracking stream |
-| `/search` | POST | Natural language frame search |
-| `/analyst/ask` | POST | AI analyst Q&A |
-| `/events` | GET | List detection events |
-| `/zones` | POST/GET | Zone management |
-| `/cameras` | POST/GET | Camera management |
-| `/analytics/heatmap` | GET | Object density heatmap |
-| `/analytics/counts` | GET | Object count time series |
-| `/reports/generate` | POST | Generate PDF/CSV report |
-| `/ocr/image` | POST | OCR on image region |
-| `/ocr/license-plate` | POST | License plate recognition |
-| `/models/list` | GET | Available models |
-| `/models/switch` | POST | Switch active model |
-| `/health` | GET | System health |
-| `/metrics` | GET | Prometheus metrics |
-
-### Example: Open Vocabulary Detection
-
-```python
-import httpx
-
-async def detect_open_vocab(image_path: str, prompt: str):
-    async with httpx.AsyncClient() as client:
-        with open(image_path, "rb") as f:
-            response = await client.post(
-                "http://localhost:8000/api/v1/detect/open-vocab",
-                files={"image": f},
-                data={
-                    "prompt": prompt,
-                    "model": "grounding_dino",
-                    "threshold": 0.3
-                },
-                headers={"Authorization": "Bearer YOUR_TOKEN"}
-            )
-    return response.json()
-
-# Usage:
-result = await detect_open_vocab("scene.jpg", "blue backpack near door")
-# Returns: [{bbox, score, label, segmentation_mask}]
-```
-
-### WebSocket Stream
-
-```javascript
-const ws = new WebSocket("ws://localhost:8000/api/v1/detect/stream");
-
-ws.onopen = () => {
-  ws.send(JSON.stringify({
-    camera_id: "cam_01",
-    model: "yolov12",
-    tracking: true,
-    zones: true,
-    token: "Bearer YOUR_JWT"
-  }));
-};
-
-ws.onmessage = (event) => {
-  const frame = JSON.parse(event.data);
-  // frame: { timestamp, detections, tracks, zone_alerts, counts, annotated_frame_b64 }
-  renderDetections(frame);
-};
-```
-
----
-
-## 📦 Datasets
-
-| Dataset | Classes | Images | Task | License |
-|---------|---------|--------|------|---------|
-| [COCO 2017](https://cocodataset.org/#download) | 80 | 330K | Detection + Segmentation | CC BY 4.0 |
-| [Open Images v7](https://storage.googleapis.com/openimages/web/download_v7.html) | 600 | 9M | Detection + Relations | CC BY 4.0 |
-| [Objects365](https://www.objects365.org/download.html) | 365 | 2M | Detection | Research only |
-| [VisDrone 2019](https://github.com/VisDrone/VisDrone-Dataset) | 10 | 288K | Drone detection | Research |
-| [CrowdHuman](https://www.crowdhuman.org/) | 2 | 24K | Person detection | Research |
-| [WiderFace](http://shuoyang1213.me/WIDERFACE/) | 1 | 32K | Face detection | Research |
-| [License Plates](https://universe.roboflow.com/search?q=license+plate) | 1 | 50K+ | LPR | Various |
+### Demo
 
 ```bash
-# Auto-download all datasets
-python scripts/download_datasets.py --all --output data/
-
-# Specific dataset
-python scripts/download_datasets.py --dataset coco --split train,val
+python detect.py --source path/to/image.jpg
+python detect.py --source path/to/folder --save out/ --no-view
+python detect.py --source 0 --track                    # webcam
+python detect.py --source traffic.mp4 --track --classes person car --line 0,400,1280,400 --save out.mp4
+python detect.py --source night.mp4 --restore --show-restored
 ```
 
----
+`--line` counts tracked objects that cross the segment, once per track id and direction, using the bottom centre of the box. Press `q` to quit the video window.
 
-## 🏋️ Model Training
+### Reproducing the benchmark
+
+Get VOC2007 test (about 440 MB) into `data/`:
+
+```powershell
+mkdir data
+Invoke-WebRequest https://github.com/ultralytics/assets/releases/download/v0.0.0/VOCtest_06-Nov-2007.zip -OutFile data\voc07test.zip
+Expand-Archive data\voc07test.zip -DestinationPath data
+```
+
+(On Linux: `curl -L -o data/voc07test.zip <same url> && unzip data/voc07test.zip -d data`.)
+
+Then:
 
 ```bash
-# Fine-tune YOLOv12 on custom data
-python training/train.py \
-  --model yolov12n \
-  --data training/configs/custom.yaml \
-  --epochs 100 \
-  --batch 32 \
-  --imgsz 640 \
-  --device 0 \
-  --project runs/train \
-  --name custom_v1
-
-# Evaluate
-python training/evaluate.py \
-  --model runs/train/custom_v1/weights/best.pt \
-  --data training/configs/custom.yaml \
-  --split test
-
-# Export to ONNX + TensorRT
-python scripts/export_model.py \
-  --weights runs/train/custom_v1/weights/best.pt \
-  --format onnx tensorrt \
-  --optimize
+python scripts/calibrate_gates.py          # ~1.5 min, writes results/gate_calibration.json
+python scripts/sweep_denoise.py            # ~13 min, writes results/denoise_sweep.json
+python scripts/run_benchmark.py --weights yolo11n.pt --restore
+python scripts/run_benchmark.py --weights yolov8n.pt yolo11s.pt
+python scripts/run_benchmark.py --modes lift --corruptions low_light
+python scripts/run_benchmark.py --modes sharpen --corruptions motion_blur
+python scripts/make_figures.py --examples
 ```
 
----
+The whole thing took about 2 hours on a 2-core CPU. Predictions are cached in `results/preds/`, so an interrupted run continues where it stopped. If you change the restoration code, delete the matching cache files first.
 
-## ☁️ Deployment
+## Layout
 
-### Kubernetes
-```bash
-kubectl apply -f deployment/kubernetes/
-kubectl get pods -n object-detector
+```
+objdet/
+  corruptions.py   5 corruptions x 5 severities, deterministic per image
+  restore.py       estimators + gated denoise / dehaze
+  metrics.py       IoU, AP, mAP (VOC rules)
+  voc.py           VOC07 parsing, COCO -> VOC class map
+  detector.py      wrapper around an Ultralytics model
+  counter.py       line-crossing counter for tracked objects
+scripts/           calibration, sweep, benchmark, figures
+tests/             pytest, no GPU or dataset needed
+results/           csv/json results and figures
+detect.py          demo CLI
 ```
 
-### Edge (Jetson Orin)
-```bash
-# Flash JetPack 6.0, then:
-./deployment/edge/setup_jetson.sh
-docker compose -f deployment/edge/docker-compose.edge.yml up -d
-```
+## Limitations
 
-### AWS ECS / GCP Cloud Run
-```bash
-cd deployment/terraform/aws
-terraform init && terraform apply
-```
+- The corruptions are synthetic. Real night footage has motion blur, compression and noise all at once, and real haze depends on actual depth, not image row.
+- 500 images and one seed. I didn't compute confidence intervals, so differences under about one mAP point shouldn't be read as real.
+- VOC has 20 classes, so this says nothing about the other 60 COCO classes.
+- The thresholds were calibrated on the same synthetic corruptions they are tested on (different images, same corruption code). On real cameras the gates would need recalibrating.
+- CPU timings only.
 
----
+The obvious next step is to fine-tune the detector on corrupted images instead of fixing the pixels, and compare that against the restoration numbers here.
 
-## 📱 Mobile App (Flutter)
+## References
 
-```bash
-cd mobile
-flutter pub get
-flutter run                  # Development
-flutter build apk --release  # Android
-flutter build ios --release  # iOS
-```
+1. D. Hendrycks and T. Dietterich. Benchmarking Neural Network Robustness to Common Corruptions and Perturbations. ICLR 2019.
+2. C. Michaelis et al. Benchmarking Robustness in Object Detection: Autonomous Driving when Winter is Coming. arXiv:1907.07484, 2019.
+3. K. He, J. Sun and X. Tang. Single Image Haze Removal Using Dark Channel Prior. CVPR 2009.
+4. K. He, J. Sun and X. Tang. Guided Image Filtering. ECCV 2010.
+5. A. Buades, B. Coll and J.-M. Morel. A Non-Local Algorithm for Image Denoising. CVPR 2005.
+6. J. Immerkaer. Fast Noise Variance Estimation. Computer Vision and Image Understanding, 64(2), 1996.
+7. M. Everingham et al. The PASCAL Visual Object Classes (VOC) Challenge. IJCV, 2010.
+8. Y. Zhang et al. ByteTrack: Multi-Object Tracking by Associating Every Detection Box. ECCV 2022.
+9. Ultralytics YOLO, https://github.com/ultralytics/ultralytics
 
----
+## License
 
-## 🧪 Testing
-
-```bash
-make test              # Full suite
-make test-unit         # Unit tests
-make test-integration  # Integration tests
-pytest tests/ -v --cov=app --cov-report=html
-```
-
----
-
-## 🔭 Roadmap
-
-| Version | Feature |
-|---------|---------|
-| v2.1 | 3D object detection (PointCloud) |
-| v2.2 | Re-identification across cameras |
-| v2.3 | Action recognition (SlowFast) |
-| v3.0 | Video Foundation Model (VideoMAE) |
-| v3.1 | Federated edge learning |
-
----
-
-## 📄 Citation
-
-```bibtex
-@software{objectdetector2024,
-  title   = {Object Detector: Next-Generation AI Vision Platform},
-  author  = {Your Name},
-  year    = {2024},
-  url     = {https://github.com/your-username/object-detector},
-  version = {2.0.0}
-}
-```
-
----
-
-## 📜 License
-
-Apache 2.0 — see [LICENSE](LICENSE)
-
-<div align="center">
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=2,12,20&height=100&section=footer" width="100%"/>
-</div>
+AGPL-3.0, because the detector code depends on Ultralytics, which is AGPL-3.0.
